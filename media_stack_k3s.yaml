@@ -1,0 +1,1432 @@
+---
+# Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: media
+
+---
+# Secrets for API keys (create these separately)
+# WARNING: Do NOT store real API keys in this manifest. Create the
+# secret at deploy time with `kubectl -n media create secret generic arr-api-keys --from-literal=sonarr=... --from-literal=radarr=...`
+apiVersion: v1
+kind: Secret
+metadata:
+  name: arr-api-keys
+  namespace: media
+type: Opaque
+stringData:
+  sonarr: "YOUR_SONARR_API_KEY"
+  radarr: "YOUR_RADARR_API_KEY"
+
+---
+# qBittorrent
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: qbittorrent
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: qbittorrent.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: qbittorrent
+            port:
+              number: 8080
+  tls:
+  - hosts:
+    - qbittorrent.coreyburns.ca
+    secretName: qbittorrent-tls
+
+---
+# FlareSolverr
+# Readarr removed — not used in this setup
+apiVersion: v1
+kind: Service
+metadata:
+  name: prowlarr
+  namespace: media
+spec:
+  selector:
+    app: prowlarr
+  ports:
+  - port: 9696
+    targetPort: 9696
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: prowlarr
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: prowlarr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: prowlarr
+            port:
+              number: 9696
+  tls:
+  - hosts:
+    - prowlarr.coreyburns.ca
+    secretName: prowlarr-tls
+
+---
+# Sonarr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sonarr-tv
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sonarr-tv
+  template:
+    metadata:
+      labels:
+        app: sonarr-tv
+    spec:
+      containers:
+      - name: sonarr
+        image: lscr.io/linuxserver/sonarr:latest
+        ports:
+        - containerPort: 8989
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: downloads
+          mountPath: /downloads
+        - name: tv
+          mountPath: /tv
+        # anime-series moved to the dedicated anime instance
+        livenessProbe:
+          tcpSocket:
+            port: 8989
+          initialDelaySeconds: 30
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8989
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: sonarr-tv-config
+      - name: downloads
+        hostPath:
+          path: /storage/downloads
+          type: Directory
+      - name: tv
+        hostPath:
+          path: /storage/media/tv
+          type: Directory
+      # anime-series moved to the dedicated anime instance
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sonarr-tv-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonarr-tv
+  namespace: media
+spec:
+  selector:
+    app: sonarr-tv
+  ports:
+  - port: 8989
+    targetPort: 8989
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sonarr-tv
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: sonarr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: sonarr-tv
+            port:
+              number: 8989
+  tls:
+  - hosts:
+    - sonarr.coreyburns.ca
+    secretName: sonarr-tls
+
+---
+# Sonarr (Anime) - separate instance for anime series
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sonarr-anime
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sonarr-anime
+  template:
+    metadata:
+      labels:
+        app: sonarr-anime
+    spec:
+      containers:
+      - name: sonarr-anime
+        image: lscr.io/linuxserver/sonarr:latest
+        ports:
+        - containerPort: 8989
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: downloads
+          mountPath: /downloads
+        - name: anime-series
+          mountPath: /anime-series
+        - name: anime-movies
+          mountPath: /anime-movies
+        livenessProbe:
+          tcpSocket:
+            port: 8989
+          initialDelaySeconds: 30
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8989
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: sonarr-anime-config
+      - name: downloads
+        hostPath:
+          path: /storage/downloads
+          type: Directory
+      - name: anime-series
+        hostPath:
+          path: /storage/media/anime-series
+          type: Directory
+      - name: anime-movies
+        hostPath:
+          path: /storage/media/anime-movies
+          type: Directory
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sonarr-anime-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonarr-anime
+  namespace: media
+spec:
+  selector:
+    app: sonarr-anime
+  ports:
+  - port: 8990
+    targetPort: 8989
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sonarr-anime
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: sonarr-anime.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: sonarr-anime
+            port:
+              number: 8989
+  tls:
+  - hosts:
+    - sonarr-anime.coreyburns.ca
+    secretName: sonarr-anime-tls
+
+---
+# Radarr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: radarr
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: radarr
+  template:
+    metadata:
+      labels:
+        app: radarr
+    spec:
+      containers:
+      - name: radarr
+        image: lscr.io/linuxserver/radarr:latest
+        ports:
+        - containerPort: 7878
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: downloads
+          mountPath: /downloads
+        - name: movies
+          mountPath: /movies
+        - name: anime-movies
+          mountPath: /anime-movies
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: radarr-config
+      - name: downloads
+        hostPath:
+          path: /storage/downloads
+          type: Directory
+      - name: movies
+        hostPath:
+          path: /storage/media/movies
+          type: Directory
+      - name: anime-movies
+        hostPath:
+          path: /storage/media/anime-movies
+          type: Directory
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: radarr-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: radarr
+  namespace: media
+spec:
+  selector:
+    app: radarr
+  ports:
+  - port: 7878
+    targetPort: 7878
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: radarr
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: radarr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: radarr
+            port:
+              number: 7878
+  tls:
+  - hosts:
+    - radarr.coreyburns.ca
+    secretName: radarr-tls
+
+---
+# Lidarr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lidarr
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lidarr
+  template:
+    metadata:
+      labels:
+        app: lidarr
+    spec:
+      containers:
+      - name: lidarr
+        image: lscr.io/linuxserver/lidarr:latest
+        ports:
+        - containerPort: 8686
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: downloads
+          mountPath: /downloads
+        - name: music
+          mountPath: /music
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: lidarr-config
+      - name: downloads
+        hostPath:
+          path: /storage/downloads
+          type: Directory
+      - name: music
+        hostPath:
+          path: /storage/media/music
+          type: Directory
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lidarr-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lidarr
+  namespace: media
+spec:
+  selector:
+    app: lidarr
+  ports:
+  - port: 8686
+    targetPort: 8686
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: lidarr
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: lidarr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: lidarr
+            port:
+              number: 8686
+  tls:
+  - hosts:
+    - lidarr.coreyburns.ca
+    secretName: lidarr-tls
+
+---
+# Readarr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: readarr
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: readarr
+  template:
+    metadata:
+      labels:
+        app: readarr
+    spec:
+      containers:
+      - name: readarr
+        image: lscr.io/linuxserver/readarr:latest
+        ports:
+        - containerPort: 8787
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: downloads
+          mountPath: /downloads
+        - name: books
+          mountPath: /books
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: readarr-config
+      - name: downloads
+        hostPath:
+          path: /storage/downloads
+          type: Directory
+      - name: books
+        hostPath:
+          path: /storage/media/books
+          type: Directory
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: readarr-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: readarr
+  namespace: media
+spec:
+  selector:
+    app: readarr
+  ports:
+  - port: 8787
+    targetPort: 8787
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: readarr
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: readarr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: readarr
+            port:
+              number: 8787
+  tls:
+  - hosts:
+    - readarr.coreyburns.ca
+    secretName: readarr-tls
+
+---
+# Bazarr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bazarr
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bazarr
+  template:
+    metadata:
+      labels:
+        app: bazarr
+    spec:
+      containers:
+      - name: bazarr
+        image: lscr.io/linuxserver/bazarr:latest
+        ports:
+        - containerPort: 6767
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: movies
+          mountPath: /movies
+        - name: tv
+          mountPath: /tv
+        - name: anime-series
+          mountPath: /anime-series
+        - name: anime-movies
+          mountPath: /anime-movies
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: bazarr-config
+      - name: movies
+        hostPath:
+          path: /storage/media/movies
+          type: Directory
+      - name: tv
+        hostPath:
+          path: /storage/media/tv
+          type: Directory
+      - name: anime-series
+        hostPath:
+          path: /storage/media/anime-series
+          type: Directory
+      - name: anime-movies
+        hostPath:
+          path: /storage/media/anime-movies
+          type: Directory
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bazarr-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bazarr
+  namespace: media
+spec:
+  selector:
+    app: bazarr
+  ports:
+  - port: 6767
+    targetPort: 6767
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bazarr
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: bazarr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: bazarr
+            port:
+              number: 6767
+  tls:
+  - hosts:
+    - bazarr.coreyburns.ca
+    secretName: bazarr-tls
+
+---
+# Plex
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: plex
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: plex
+  template:
+    metadata:
+      labels:
+        app: plex
+    spec:
+      containers:
+      - name: plex
+        image: lscr.io/linuxserver/plex:latest
+        ports:
+        - containerPort: 32400
+          name: plex
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        - name: VERSION
+          value: "docker"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: movies
+          mountPath: /movies
+        - name: tv
+          mountPath: /tv
+        - name: anime-series
+          mountPath: /anime-series
+        - name: anime-movies
+          mountPath: /anime-movies
+        - name: music
+          mountPath: /music
+        - name: transcode
+          mountPath: /transcode
+        resources:
+          requests:
+            cpu: 1000m
+            memory: 2Gi
+          limits:
+            cpu: 4000m
+            memory: 8Gi
+        livenessProbe:
+          tcpSocket:
+            port: 32400
+          initialDelaySeconds: 60
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          tcpSocket:
+            port: 32400
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 3
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: plex-config
+      - name: movies
+        hostPath:
+          path: /storage/media/movies
+          type: Directory
+      - name: tv
+        hostPath:
+          path: /storage/media/tv
+          type: Directory
+      - name: anime-series
+        hostPath:
+          path: /storage/media/anime-series
+          type: Directory
+      - name: anime-movies
+        hostPath:
+          path: /storage/media/anime-movies
+          type: Directory
+      - name: music
+        hostPath:
+          path: /storage/media/music
+          type: Directory
+      - name: transcode
+        emptyDir: {}
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: plex-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 20Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: plex
+  namespace: media
+spec:
+  type: ClusterIP
+  selector:
+    app: plex
+  ports:
+  - port: 32400
+    targetPort: 32400
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: plex
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: plex.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: plex
+            port:
+              number: 32400
+  tls:
+  - hosts:
+    - plex.coreyburns.ca
+    secretName: plex-tls
+---
+# Tautulli
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tautulli
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tautulli
+  template:
+    metadata:
+      labels:
+        app: tautulli
+    spec:
+      containers:
+      - name: tautulli
+        image: lscr.io/linuxserver/tautulli:latest
+        ports:
+        - containerPort: 8181
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: tautulli-config
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tautulli-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tautulli
+  namespace: media
+spec:
+  selector:
+    app: tautulli
+  ports:
+  - port: 8181
+    targetPort: 8181
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tautulli
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: tautulli.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: tautulli
+            port:
+              number: 8181
+  tls:
+  - hosts:
+    - tautulli.coreyburns.ca
+    secretName: tautulli-tls
+
+---
+# Overseerr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: overseerr
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: overseerr
+  template:
+    metadata:
+      labels:
+        app: overseerr
+    spec:
+      containers:
+      - name: overseerr
+        image: lscr.io/linuxserver/overseerr:latest
+        ports:
+        - containerPort: 5055
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: overseerr-config
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: overseerr-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: overseerr
+  namespace: media
+spec:
+  selector:
+    app: overseerr
+  ports:
+  - port: 5055
+    targetPort: 5055
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: overseerr
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: overseerr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: overseerr
+            port:
+              number: 5055
+  tls:
+  - hosts:
+    - overseerr.coreyburns.ca
+    secretName: overseerr-tls
+
+---
+# Homarr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homarr
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: homarr
+  template:
+    metadata:
+      labels:
+        app: homarr
+    spec:
+      containers:
+      - name: homarr
+        image: ghcr.io/ajnart/homarr:latest
+        ports:
+        - containerPort: 7575
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        volumeMounts:
+        - name: config
+          mountPath: /app/data/configs
+        - name: icons
+          mountPath: /app/public/icons
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: homarr-config
+      - name: icons
+        persistentVolumeClaim:
+          claimName: homarr-icons
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: homarr-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: homarr-icons
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: homarr
+  namespace: media
+spec:
+  selector:
+    app: homarr
+  ports:
+  - port: 7575
+    targetPort: 7575
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: homarr
+  namespace: media
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: homarr.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: homarr
+            port:
+              number: 7575
+  tls:
+  - hosts:
+    - homarr.coreyburns.ca
+    secretName: homarr-tls
+
+---
+# Recyclarr ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recyclarr-config
+  namespace: media
+data:
+  recyclarr.yml: |
+    sonarr:
+      sonarr:
+        base_url: http://sonarr-tv:8989
+        api_key: !env_var SONARR_API_KEY
+        delete_old_custom_formats: true
+        replace_existing_custom_formats: true
+        quality_definition:
+          type: series
+        quality_profiles:
+          - name: HD-1080p
+            reset_unmatched_scores:
+              enabled: true
+            upgrade:
+              allowed: true
+              until_quality: Bluray-1080p
+            qualities:
+              - name: Bluray-1080p
+              - name: WEB 1080p
+              - name: HDTV-1080p
+        custom_formats:
+          - trash_ids:
+              - 90cedc1fea7ea5d11298bebd3d1d3223
+              - ae9b7c9ebde1f3bd336a8cbd1ec4c5e5
+              - 7357cf5161efbf8c4d5d0c30b4815ee2
+            quality_profiles:
+              - name: HD-1080p
+                score: -10000
+    radarr:
+      radarr:
+        base_url: http://radarr:7878
+        api_key: !env_var RADARR_API_KEY
+        delete_old_custom_formats: true
+        replace_existing_custom_formats: true
+        quality_definition:
+          type: movie
+        quality_profiles:
+          - name: HD-1080p
+            reset_unmatched_scores:
+              enabled: true
+            upgrade:
+              allowed: true
+              until_quality: Bluray-1080p
+            qualities:
+              - name: Bluray-1080p
+              - name: WEB 1080p
+        custom_formats:
+          -
+---
+# Recyclarr CronJob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: recyclarr
+  namespace: media
+spec:
+  schedule: "0 5 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: recyclarr
+            image: ghcr.io/recyclarr/recyclarr:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Running Recyclarr sync..."
+              recyclarr sync
+            env:
+            - name: TZ
+              value: "America/Toronto"
+            - name: SONARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: arr-api-keys
+                  key: sonarr
+            - name: RADARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: arr-api-keys
+                  key: radarr
+            volumeMounts:
+            - name: config
+              mountPath: /config
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+          volumes:
+          - name: config
+            configMap:
+              name: recyclarr-config
+          restartPolicy: OnFailure
+
+---
+# Jackett
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jackett
+  namespace: media
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jackett
+  template:
+    metadata:
+      labels:
+        app: jackett
+    spec:
+      containers:
+      - name: jackett
+        image: lscr.io/linuxserver/jackett:latest
+        ports:
+        - containerPort: 9117
+          name: http
+        env:
+        - name: TZ
+          value: "America/Toronto"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: jackett-config
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jackett-config
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jackett
+  namespace: media
+spec:
+  selector:
+    app: jackett
+  ports:
+  - port: 9117
+    targetPort: 9117
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jackett
+  namespace: media
+  annotations:
+    kubernetes.io/ingress.class: traefik
+spec:
+  ingressClassName: traefik
+  rules:
+  - host: jackett.coreyburns.ca
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: jackett
+            port:
+              number: 9117
+  tls:
+  - hosts:
+    - jackett.coreyburns.ca
+    secretName: coreyburns-tls
+
+    

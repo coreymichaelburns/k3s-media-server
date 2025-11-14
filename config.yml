@@ -1,0 +1,33 @@
+tunnel: 4285982d-ac21-4de8-8188-020aaf450bc8
+credentials-file: /home/cburns/.cloudflared/4285982d-ac21-4de8-8188-020aaf450bc8.json
+ingress:
+  - hostname: rancher.coreyburns.ca
+    service: https://localhost:30786
+    originRequest:
+      noTLSVerify: true
+  - hostname: sonarr.coreyburns.ca
+    service: http://192.168.2.121:80
+    originRequest:
+      httpHostHeader: sonarr.coreyburns.ca
+  - hostname: radarr.coreyburns.ca
+    service: http://192.168.2.121:80
+    originRequest:
+      httpHostHeader: radarr.coreyburns.ca
+  - hostname: prowlarr.coreyburns.ca
+    service: http://192.168.2.121:80
+    originRequest:
+      httpHostHeader: prowlarr.coreyburns.ca
+  - hostname: bazarr.coreyburns.ca
+    service: http://192.168.2.121:80
+    originRequest:
+      httpHostHeader: bazarr.coreyburns.ca
+  - hostname: jackett.coreyburns.ca
+    service: http://192.168.2.121:80
+    originRequest:
+      httpHostHeader: jackett.coreyburns.ca
+  - hostname: overseerr.coreyburns.ca
+    service: http://192.168.2.121:80
+    originRequest:
+      httpHostHeader: overseerr.coreyburns.ca
+  # Catch-all rule (must be last)
+  - service: http_status:404

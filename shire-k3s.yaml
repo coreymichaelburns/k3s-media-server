@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Config
+clusters:
+- name: shire
+  cluster:
+    server: https://192.168.2.15:6443
+    insecure-skip-tls-verify: true
+contexts:
+- name: shire
+  context:
+    cluster: shire
+    user: shire-admin
+current-context: shire
+users:
+- name: shire-admin
+  user:
+    token: K100248f953eff6776e34706f53d613ac2e755201024b020cf8b3a0e267fe230aa5::server:56443d2c2e152417ea52e144994481b8

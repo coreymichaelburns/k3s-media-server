@@ -1,0 +1,32 @@
+# Strategic merge patch to update sonarr-anime containerPort and probes
+# Apply with: kubectl patch deployment sonarr-anime -n media --patch "$(cat sonarr-anime-deployment-patch.yaml)"
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sonarr-anime
+  namespace: media
+spec:
+  template:
+    spec:
+      containers:
+        - name: sonarr-anime
+          ports:
+            - containerPort: 8989
+              name: http
+              protocol: TCP
+          livenessProbe:
+            tcpSocket:
+              port: 8989
+            initialDelaySeconds: 30
+            timeoutSeconds: 5
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8989
+              scheme: HTTP
+            initialDelaySeconds: 10
+            timeoutSeconds: 3
+            periodSeconds: 10
+            failureThreshold: 3
